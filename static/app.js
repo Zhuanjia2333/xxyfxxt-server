@@ -1664,6 +1664,98 @@ async function renderUsers(v) {
   }));
 }
 
+/* ------------------------------------------------ 名册管理：单条增删改 */
+const ROSTER_HINT = {
+  teachers: "工号唯一，用于教师归属校验；导入与手工新增可并存",
+  informants: "学号唯一，默认账号=学号；可在此改学院、班级、状态",
+  teaching: "教师—课程—班级—学期，用于课程归属分析（可选）",
+  classes: "用于按实核算班级数（可选），信息员可留空",
+  pending: "学生在页面提交后先进入待归集，归集后生成批次",
+};
+const ROSTER_FORMS = {
+  teachers: {
+    url: "/api/teachers", key: "tid", title: "教师", tip: "工号保存后不可修改；如需换号请删除后新增。",
+    fields: [["tid", "工号", { ro: true, req: true }], ["name", "姓名", { req: true }],
+      ["college", "学院", {}], ["title", "职称", {}],
+      ["status", "状态", { type: "select", opts: ["在岗", "调离", "退休", "外聘"] }],
+      ["note", "备注", { wide: true }]],
+  },
+  informants: {
+    url: "/api/informants", key: "sid", title: "学生信息员", tip: "学号保存后不可修改；删除名册不会自动删除其登录账号（账号管理里单独处理）。",
+    fields: [["sid", "学号", { ro: true, req: true }], ["name", "姓名", { req: true }],
+      ["college", "学院", {}], ["class_name", "班级", {}],
+      ["status", "状态", { type: "select", opts: ["在册", "休学", "退出", "毕业"] }],
+      ["phone", "手机", {}], ["note", "备注", { wide: true }]],
+  },
+  teaching: {
+    url: "/api/teaching", key: "id", title: "任课关系", tip: "同一工号＋课程＋班级＋学期只能有一条。",
+    fields: [["tid", "工号", { req: true }], ["teacher", "教师", { req: true }],
+      ["course", "课程", { req: true, wide: true }], ["class_name", "班级", { req: true }],
+      ["term", "学期", { ph: "如 2026-2027-1" }]],
+  },
+  classes: {
+    url: "/api/classes", key: "id", title: "班级台账", tip: "同学院同班级只能有一条。",
+    fields: [["college", "学院", { req: true }], ["class_name", "班级名称", { req: true }],
+      ["head_teacher", "班主任", {}], ["informant_sid", "信息员学号", {}],
+      ["informant_name", "信息员姓名", {}], ["students", "人数", { type: "number" }],
+      ["note", "备注", { wide: true }]],
+  },
+};
+
+function openRosterForm(tabKey, row, onDone) {
+  const f = ROSTER_FORMS[tabKey];
+  if (!f) return;
+  const isNew = !row;
+  const v0 = (k) => (row && row[k] != null ? String(row[k]) : "");
+  const html = f.fields.map(([k, l, o = {}]) => {
+    const dis = (o.ro && !isNew) ? "disabled" : "";
+    if (o.type === "select") {
+      return `<div class="field ${o.wide ? "wide" : ""}"><label>${l}</label>
+        <select class="input" data-k="${k}" ${dis}>${(o.opts || []).map(x =>
+        `<option ${x === v0(k) ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div>`;
+    }
+    return `<div class="field ${o.wide ? "wide" : ""}"><label>${l}${o.req ? " *" : ""}</label>
+      <input class="input" data-k="${k}" type="${o.type || "text"}" value="${esc(v0(k))}" ${dis}
+        placeholder="${o.ph || ""}"></div>`;
+  }).join("");
+  openDrawer(`${isNew ? "新增" : "编辑"}${f.title}`, `
+    <div class="small muted" style="margin-bottom:12px">${f.tip || ""}</div>
+    <div class="g2" style="gap:12px">${html}</div>
+    <div class="row" style="gap:8px;margin-top:18px">
+      <button class="btn primary" id="rf-save">保存</button>
+      <button class="btn ghost" id="rf-cancel">取消</button>
+      ${isNew ? "" : `<button class="btn danger" id="rf-del" style="margin-left:auto">删除</button>`}
+    </div>`);
+
+  const collect = () => {
+    const out = {};
+    $$("[data-k]", $("#drawer-body")).forEach(el => { out[el.dataset.k] = el.value.trim(); });
+    return out;
+  };
+  $("#rf-cancel").addEventListener("click", closeDrawer);
+  $("#rf-save").addEventListener("click", async () => {
+    const body = collect();
+    const missing = f.fields.filter(([k, l, o = {}]) => o.req && !body[k]).map(([, l]) => l);
+    if (missing.length) return toast(`请填写：${missing.join("、")}`, true);
+    if (body.students != null && body.students !== "") body.students = Number(body.students) || 0;
+    try {
+      if (isNew) await api(f.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      else await api(`${f.url}/${encodeURIComponent(row[f.key])}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      toast(isNew ? "已新增" : "已保存");
+      closeDrawer();
+      await onDone();
+    } catch (e) { toast(e.message, true); }
+  });
+  const del = $("#rf-del");
+  if (del) del.addEventListener("click", async () => {
+    if (!confirm(`确认删除「${row[f.key]}」这条${f.title}记录？此操作不可撤销。`)) return;
+    try {
+      await api(`${f.url}/${encodeURIComponent(row[f.key])}`, { method: "DELETE" });
+      toast("已删除"); closeDrawer(); await onDone();
+    } catch (e) { toast(e.message, true); }
+  });
+}
+
 async function renderRoster(v) {
   const [ov, data] = await Promise.all([
     api("/api/roster/overview"), api("/api/teachers"),
@@ -1708,26 +1800,29 @@ async function renderRoster(v) {
   const loadTab = async (t) => {
     S.roster.tab = t;
     const box = $("#roster-table");
+    const bar = `<div class="card-pad row between" style="border-bottom:1px solid var(--line-soft)">
+        <div class="small muted">${ROSTER_HINT[t] || ""}</div>
+        <button class="btn sm primary" data-new="${t}">+ 新增一条</button></div>`;
     try {
       if (t === "teachers") {
         const d = await api("/api/teachers");
-        box.innerHTML = `<table class="data"><thead><tr><th>工号</th><th>姓名</th><th>学院</th><th>职称</th><th class="center">状态</th></tr></thead><tbody>
-          ${d.rows.length ? d.rows.map(r => `<tr><td class="cell-strong">${esc(r.tid)}</td><td>${esc(r.name)}</td><td class="small">${esc(r.college)}</td><td class="small">${esc(r.title || "—")}</td><td class="center small">${esc(r.status)}</td></tr>`).join("") : `<tr><td colspan="5" class="muted" style="text-align:center;padding:24px">还没有教师名册</td></tr>`}
+        box.innerHTML = bar + `<table class="data"><thead><tr><th>工号</th><th>姓名</th><th>学院</th><th>职称</th><th class="center">状态</th><th class="center" style="width:120px">操作</th></tr></thead><tbody>
+          ${d.rows.length ? d.rows.map(r => `<tr><td class="cell-strong">${esc(r.tid)}</td><td>${esc(r.name)}</td><td class="small">${esc(r.college)}</td><td class="small">${esc(r.title || "—")}</td><td class="center small">${esc(r.status)}</td><td class="center nowrap"><button class="btn sm" data-edit="teachers" data-key="${esc(r.tid)}">编辑</button> <button class="btn sm danger" data-del="teachers" data-key="${esc(r.tid)}">删除</button></td></tr>`).join("") : `<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">还没有教师名册</td></tr>`}
         </tbody></table>`;
       } else if (t === "informants") {
         const d = await api("/api/informants");
-        box.innerHTML = `<table class="data"><thead><tr><th>学号</th><th>姓名</th><th>学院</th><th>班级</th><th class="center">状态</th></tr></thead><tbody>
-          ${d.rows.length ? d.rows.map(r => `<tr><td class="cell-strong">${esc(r.sid)}</td><td>${esc(r.name)}</td><td class="small">${esc(r.college)}</td><td class="small">${esc(r.class_name || "—")}</td><td class="center small">${esc(r.status)}</td></tr>`).join("") : `<tr><td colspan="5" class="muted" style="text-align:center;padding:24px">还没有信息员名册</td></tr>`}
+        box.innerHTML = bar + `<table class="data"><thead><tr><th>学号</th><th>姓名</th><th>学院</th><th>班级</th><th class="center">状态</th><th class="center" style="width:120px">操作</th></tr></thead><tbody>
+          ${d.rows.length ? d.rows.map(r => `<tr><td class="cell-strong">${esc(r.sid)}</td><td>${esc(r.name)}</td><td class="small">${esc(r.college)}</td><td class="small">${esc(r.class_name || "—")}</td><td class="center small">${esc(r.status)}</td><td class="center nowrap"><button class="btn sm" data-edit="informants" data-key="${esc(r.sid)}">编辑</button> <button class="btn sm danger" data-del="informants" data-key="${esc(r.sid)}">删除</button></td></tr>`).join("") : `<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">还没有信息员名册</td></tr>`}
         </tbody></table>`;
       } else if (t === "teaching") {
         const d = await api("/api/teaching");
-        box.innerHTML = `<table class="data"><thead><tr><th>工号</th><th>教师</th><th>课程</th><th>班级</th><th>学期</th></tr></thead><tbody>
-          ${d.rows.length ? d.rows.map(r => `<tr><td>${esc(r.tid)}</td><td>${esc(r.teacher)}</td><td class="cell-strong">${esc(r.course)}</td><td class="small">${esc(r.class_name)}</td><td class="small muted">${esc(r.term || "—")}</td></tr>`).join("") : `<tr><td colspan="5" class="muted" style="text-align:center;padding:24px">还没有任课关系</td></tr>`}
+        box.innerHTML = bar + `<table class="data"><thead><tr><th>工号</th><th>教师</th><th>课程</th><th>班级</th><th>学期</th><th class="center" style="width:120px">操作</th></tr></thead><tbody>
+          ${d.rows.length ? d.rows.map(r => `<tr><td>${esc(r.tid)}</td><td>${esc(r.teacher)}</td><td class="cell-strong">${esc(r.course)}</td><td class="small">${esc(r.class_name)}</td><td class="small muted">${esc(r.term || "—")}</td><td class="center nowrap"><button class="btn sm" data-edit="teaching" data-key="${r.id}">编辑</button> <button class="btn sm danger" data-del="teaching" data-key="${r.id}">删除</button></td></tr>`).join("") : `<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">还没有任课关系</td></tr>`}
         </tbody></table>`;
       } else if (t === "classes") {
         const d = await api("/api/classes");
-        box.innerHTML = `<table class="data"><thead><tr><th>学院</th><th>班级</th><th>班主任</th><th>信息员</th><th class="num">人数</th></tr></thead><tbody>
-          ${d.rows.length ? d.rows.map(r => `<tr><td class="small">${esc(r.college)}</td><td class="cell-strong">${esc(r.class_name)}</td><td>${esc(r.head_teacher || "—")}</td><td class="small">${esc(r.informant_name || r.informant_sid || "—")}</td><td class="num">${r.students || "—"}</td></tr>`).join("") : `<tr><td colspan="5" class="muted" style="text-align:center;padding:24px">还没有班级台账</td></tr>`}
+        box.innerHTML = bar + `<table class="data"><thead><tr><th>学院</th><th>班级</th><th>班主任</th><th>信息员</th><th class="num">人数</th><th class="center" style="width:120px">操作</th></tr></thead><tbody>
+          ${d.rows.length ? d.rows.map(r => `<tr><td class="small">${esc(r.college)}</td><td class="cell-strong">${esc(r.class_name)}</td><td>${esc(r.head_teacher || "—")}</td><td class="small">${esc(r.informant_name || r.informant_sid || "—")}</td><td class="num">${r.students || "—"}</td><td class="center nowrap"><button class="btn sm" data-edit="classes" data-key="${r.id}">编辑</button> <button class="btn sm danger" data-del="classes" data-key="${r.id}">删除</button></td></tr>`).join("") : `<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">还没有班级台账</td></tr>`}
         </tbody></table>`;
       } else {
         const d = await api("/api/feedback/pending");
@@ -1750,6 +1845,39 @@ async function renderRoster(v) {
       }
     } catch (e) { box.innerHTML = `<div class="card-pad muted">加载失败：${esc(e.message)}</div>`; }
   };
+
+  const listUrl = { teachers: "/api/teachers", informants: "/api/informants", teaching: "/api/teaching", classes: "/api/classes" };
+  const findRow = async (tabKey, key) => {
+    const d = await api(listUrl[tabKey]);
+    const kk = ROSTER_FORMS[tabKey].key;
+    return (d.rows || []).find(r => String(r[kk]) === String(key)) || null;
+  };
+  if (!v.dataset.rosterBound) {
+    v.dataset.rosterBound = "1";
+    v.addEventListener("click", async (e) => {
+      const ed = e.target.closest("[data-edit]");
+      if (ed) {
+        try {
+          const row = await findRow(ed.dataset.edit, ed.dataset.key);
+          if (row) openRosterForm(ed.dataset.edit, row, () => renderRoster(v));
+        } catch (err) { toast(err.message, true); }
+        return;
+      }
+      const dl = e.target.closest("[data-del]");
+      if (dl) {
+        const f = ROSTER_FORMS[dl.dataset.del];
+        if (!confirm(`确认删除「${dl.dataset.key}」这条${f.title}记录？此操作不可撤销。`)) return;
+        try {
+          await api(`${f.url}/${encodeURIComponent(dl.dataset.key)}`, { method: "DELETE" });
+          toast("已删除");
+          await renderRoster(v);
+        } catch (err) { toast(err.message, true); }
+        return;
+      }
+      const nw = e.target.closest("[data-new]");
+      if (nw) openRosterForm(nw.dataset.new, null, () => renderRoster(v));
+    });
+  }
 
   $$("[data-tab]", v).forEach(b => b.addEventListener("click", async () => {
     $$("[data-tab]", v).forEach(x => x.classList.remove("primary"));
