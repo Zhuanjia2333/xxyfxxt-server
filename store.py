@@ -242,6 +242,17 @@ def upsert_teacher(tid, name, college, title="", status="在岗", note=""):
                   (tid, name, college, title, status, note, time.strftime("%Y-%m-%d %H:%M:%S")))
 
 
+def get_teacher(tid):
+    with conn() as c:
+        r = c.execute("SELECT * FROM teachers WHERE tid=?", (tid,)).fetchone()
+    return dict(r) if r else None
+
+
+def delete_teacher(tid):
+    with conn() as c:
+        return c.execute("DELETE FROM teachers WHERE tid=?", (tid,)).rowcount
+
+
 def list_informants():
     with conn() as c:
         rows = c.execute("SELECT * FROM informants ORDER BY college,sid").fetchall()
@@ -265,6 +276,11 @@ def upsert_informant(sid, name, college, class_name="", status="在册", phone="
                    time.strftime("%Y-%m-%d %H:%M:%S")))
 
 
+def delete_informant(sid):
+    with conn() as c:
+        return c.execute("DELETE FROM informants WHERE sid=?", (sid,)).rowcount
+
+
 def list_teaching():
     with conn() as c:
         rows = c.execute("SELECT * FROM teaching ORDER BY term,teacher,course").fetchall()
@@ -277,6 +293,31 @@ def upsert_teaching(tid, teacher, course, class_name, term=""):
                   " ON CONFLICT(tid,course,class_name,term) DO UPDATE SET teacher=excluded.teacher,"
                   " updated_at=excluded.updated_at",
                   (tid, teacher, course, class_name, term, time.strftime("%Y-%m-%d %H:%M:%S")))
+
+
+def get_teaching(tid):
+    with conn() as c:
+        r = c.execute("SELECT * FROM teaching WHERE id=?", (int(tid),)).fetchone()
+    return dict(r) if r else None
+
+
+def update_teaching(row_id, tid, teacher, course, class_name, term=""):
+    """返回 True 表示更新成功；False 表示与已有记录重复（tid+课程+班级+学期唯一）。"""
+    import sqlite3 as _sq
+    try:
+        with conn() as c:
+            c.execute("UPDATE teaching SET tid=?, teacher=?, course=?, class_name=?, term=?, updated_at=?"
+                      " WHERE id=?",
+                      (tid, teacher, course, class_name, term,
+                       time.strftime("%Y-%m-%d %H:%M:%S"), int(row_id)))
+        return True
+    except _sq.IntegrityError:
+        return False
+
+
+def delete_teaching(row_id):
+    with conn() as c:
+        return c.execute("DELETE FROM teaching WHERE id=?", (int(row_id),)).rowcount
 
 
 def list_classes():
@@ -295,6 +336,31 @@ def upsert_class(college, class_name, head_teacher="", informant_sid="", informa
                   " students=excluded.students, note=excluded.note, updated_at=excluded.updated_at",
                   (college, class_name, head_teacher, informant_sid, informant_name, int(students or 0),
                    note, time.strftime("%Y-%m-%d %H:%M:%S")))
+
+
+def get_class(row_id):
+    with conn() as c:
+        r = c.execute("SELECT * FROM classes WHERE id=?", (int(row_id),)).fetchone()
+    return dict(r) if r else None
+
+
+def update_class(row_id, college, class_name, head_teacher="", informant_sid="", informant_name="",
+                 students=0, note=""):
+    import sqlite3 as _sq
+    try:
+        with conn() as c:
+            c.execute("UPDATE classes SET college=?, class_name=?, head_teacher=?, informant_sid=?,"
+                      " informant_name=?, students=?, note=?, updated_at=? WHERE id=?",
+                      (college, class_name, head_teacher, informant_sid, informant_name,
+                       int(students or 0), note, time.strftime("%Y-%m-%d %H:%M:%S"), int(row_id)))
+        return True
+    except _sq.IntegrityError:
+        return False
+
+
+def delete_class(row_id):
+    with conn() as c:
+        return c.execute("DELETE FROM classes WHERE id=?", (int(row_id),)).rowcount
 
 
 # ------------------------------------------------------------------ 信息员页面提交
