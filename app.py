@@ -777,6 +777,44 @@ def list_teachers():
     return jsonify({"rows": store.list_teachers()})
 
 
+@app.post("/api/teachers")
+def create_teacher():
+    d = request.get_json(silent=True) or {}
+    tid = str(d.get("tid") or "").strip()
+    name = str(d.get("name") or "").strip()
+    if not tid or not name:
+        return jsonify({"error": "工号与姓名必填"}), 400
+    if store.get_teacher(tid):
+        return jsonify({"error": f"工号 {tid} 已存在"}), 409
+    store.upsert_teacher(tid, name, d.get("college", ""), d.get("title", ""),
+                         d.get("status") or "在岗", d.get("note", ""))
+    return jsonify({"ok": True, "tid": tid})
+
+
+@app.put("/api/teachers/<tid>")
+def update_teacher(tid):
+    old = store.get_teacher(tid)
+    if not old:
+        return jsonify({"error": "未找到该教师"}), 404
+    d = request.get_json(silent=True) or {}
+    name = str(d.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "姓名必填"}), 400
+    store.upsert_teacher(tid, name, d.get("college", old.get("college") or ""),
+                         d.get("title", old.get("title") or ""),
+                         d.get("status") or old.get("status") or "在岗",
+                         d.get("note", old.get("note") or ""))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/teachers/<tid>")
+def remove_teacher(tid):
+    n = store.delete_teacher(tid)
+    if not n:
+        return jsonify({"error": "未找到该教师"}), 404
+    return jsonify({"ok": True})
+
+
 @app.get("/api/teachers/template.xlsx")
 def teachers_tpl():
     return _xlsx(imports.teachers_template(), "教师名册导入模板.xlsx")
@@ -799,6 +837,45 @@ def import_teachers():
 @app.get("/api/informants")
 def list_informants():
     return jsonify({"rows": store.list_informants()})
+
+
+@app.post("/api/informants")
+def create_informant():
+    d = request.get_json(silent=True) or {}
+    sid = str(d.get("sid") or "").strip()
+    name = str(d.get("name") or "").strip()
+    if not sid or not name:
+        return jsonify({"error": "学号与姓名必填"}), 400
+    if store.get_informant(sid):
+        return jsonify({"error": f"学号 {sid} 已存在"}), 409
+    store.upsert_informant(sid, name, d.get("college", ""), d.get("class_name", ""),
+                           d.get("status") or "在册", d.get("phone", ""), d.get("note", ""))
+    return jsonify({"ok": True, "sid": sid})
+
+
+@app.put("/api/informants/<sid>")
+def update_informant(sid):
+    old = store.get_informant(sid)
+    if not old:
+        return jsonify({"error": "未找到该信息员"}), 404
+    d = request.get_json(silent=True) or {}
+    name = str(d.get("name") or "").strip()
+    if not name:
+        return jsonify({"error": "姓名必填"}), 400
+    store.upsert_informant(sid, name, d.get("college", old.get("college") or ""),
+                           d.get("class_name", old.get("class_name") or ""),
+                           d.get("status") or old.get("status") or "在册",
+                           d.get("phone", old.get("phone") or ""),
+                           d.get("note", old.get("note") or ""))
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/informants/<sid>")
+def remove_informant(sid):
+    n = store.delete_informant(sid)
+    if not n:
+        return jsonify({"error": "未找到该信息员"}), 404
+    return jsonify({"ok": True})
 
 
 @app.get("/api/informants/template.xlsx")
@@ -826,6 +903,42 @@ def list_teaching():
     return jsonify({"rows": store.list_teaching()})
 
 
+@app.post("/api/teaching")
+def create_teaching():
+    d = request.get_json(silent=True) or {}
+    tid = str(d.get("tid") or "").strip()
+    teacher = str(d.get("teacher") or "").strip()
+    course = str(d.get("course") or "").strip()
+    class_name = str(d.get("class_name") or "").strip()
+    if not tid or not teacher or not course or not class_name:
+        return jsonify({"error": "工号、教师、课程、班级均为必填"}), 400
+    store.upsert_teaching(tid, teacher, course, class_name, d.get("term", ""))
+    return jsonify({"ok": True})
+
+
+@app.put("/api/teaching/<int:row_id>")
+def update_teaching(row_id):
+    if not store.get_teaching(row_id):
+        return jsonify({"error": "未找到该任课关系"}), 404
+    d = request.get_json(silent=True) or {}
+    tid = str(d.get("tid") or "").strip()
+    teacher = str(d.get("teacher") or "").strip()
+    course = str(d.get("course") or "").strip()
+    class_name = str(d.get("class_name") or "").strip()
+    if not tid or not teacher or not course or not class_name:
+        return jsonify({"error": "工号、教师、课程、班级均为必填"}), 400
+    if not store.update_teaching(row_id, tid, teacher, course, class_name, d.get("term", "")):
+        return jsonify({"error": "与该教师已有记录重复（工号＋课程＋班级＋学期唯一）"}), 409
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/teaching/<int:row_id>")
+def remove_teaching(row_id):
+    if not store.delete_teaching(row_id):
+        return jsonify({"error": "未找到该任课关系"}), 404
+    return jsonify({"ok": True})
+
+
 @app.get("/api/teaching/template.xlsx")
 def teaching_tpl():
     return _xlsx(imports.teaching_template(), "任课关系导入模板.xlsx")
@@ -848,6 +961,41 @@ def import_teaching():
 @app.get("/api/classes")
 def list_classes():
     return jsonify({"rows": store.list_classes()})
+
+
+@app.post("/api/classes")
+def create_class():
+    d = request.get_json(silent=True) or {}
+    college = str(d.get("college") or "").strip()
+    class_name = str(d.get("class_name") or "").strip()
+    if not college or not class_name:
+        return jsonify({"error": "学院与班级必填"}), 400
+    store.upsert_class(college, class_name, d.get("head_teacher", ""), d.get("informant_sid", ""),
+                       d.get("informant_name", ""), d.get("students") or 0, d.get("note", ""))
+    return jsonify({"ok": True})
+
+
+@app.put("/api/classes/<int:row_id>")
+def update_class(row_id):
+    if not store.get_class(row_id):
+        return jsonify({"error": "未找到该班级台账"}), 404
+    d = request.get_json(silent=True) or {}
+    college = str(d.get("college") or "").strip()
+    class_name = str(d.get("class_name") or "").strip()
+    if not college or not class_name:
+        return jsonify({"error": "学院与班级必填"}), 400
+    if not store.update_class(row_id, college, class_name, d.get("head_teacher", ""),
+                              d.get("informant_sid", ""), d.get("informant_name", ""),
+                              d.get("students") or 0, d.get("note", "")):
+        return jsonify({"error": "已存在同学院同名的班级台账"}), 409
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/classes/<int:row_id>")
+def remove_class(row_id):
+    if not store.delete_class(row_id):
+        return jsonify({"error": "未找到该班级台账"}), 404
+    return jsonify({"ok": True})
 
 
 @app.get("/api/classes/template.xlsx")
